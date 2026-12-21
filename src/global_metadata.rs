@@ -815,14 +815,22 @@ macro_rules! index_type {
             {
                 let idx = match index_sizes.$idx_size {
                     IndexSize::Default => deserialize::deserialize::<E, _, _>(reader, index_sizes)?,
+                    // Unsigned, with the highest value for an invalid index, like
+                    // `ReadIndex` in `vm/MetadataDeserialization.h`.
                     IndexSize::U8 => {
-                        deserialize::deserialize::<E, i8, _>(reader, index_sizes)? as i32 as _
+                        match deserialize::deserialize::<E, u8, _>(reader, index_sizes)? {
+                            u8::MAX => <$ty>::MAX,
+                            index => index as $ty,
+                        }
                     }
                     IndexSize::U16 => {
-                        deserialize::deserialize::<E, i16, _>(reader, index_sizes)? as i32 as _
+                        match deserialize::deserialize::<E, u16, _>(reader, index_sizes)? {
+                            u16::MAX => <$ty>::MAX,
+                            index => index as $ty,
+                        }
                     }
                     IndexSize::U32 => {
-                        deserialize::deserialize::<E, i32, _>(reader, index_sizes)? as i32 as _
+                        deserialize::deserialize::<E, u32, _>(reader, index_sizes)? as $ty
                     }
                 };
                 Ok(Self(idx))
@@ -1157,6 +1165,26 @@ mod tests {
             check_table!(GenericParameterConstraintTable);
             check_table!(InterfaceTable);
             check_table!(UnresolvedIndirectCallParameterTypeTable);
+        }
+    }
+
+    #[test]
+    fn compact_indices_are_unsigned() {
+        let cases = [
+            (IndexSize::U8, vec![200], 200),
+            (IndexSize::U16, vec![0x50, 0x81], 0x8150),
+            (IndexSize::U16, vec![0xff, 0], 0xff),
+        ];
+
+        for (width, bytes, expected) in cases {
+            let sizes = SerializedIndexSizes {
+                type_index: width,
+                ..Default::default()
+            };
+            let index = TypeIndex::deserialize::<LittleEndian, _>(bytes.as_slice(), &sizes)
+                .expect("read type index");
+            assert_eq!(index.index(), expected);
+            assert!(index.is_valid());
         }
     }
 
