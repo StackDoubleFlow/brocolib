@@ -867,8 +867,9 @@ macro_rules! basic_table {
 
         impl ReadMetadataTable<'_> for $name {
             fn read(cursor: &mut Cursor<&[u8]>, size: usize, count: usize, index_sizes: &SerializedIndexSizes) -> std::io::Result<Self> {
-                // Standalone index arrays retain their full width in v39, even when
-                // the same index type is compressed inside metadata records.
+                // Standalone arrays of type definition indices retain their full width
+                // in v39, even though the same index type is compressed inside metadata
+                // records. Arrays of type indices are compressed like in records.
                 let full_width_sizes = SerializedIndexSizes::default();
                 let index_sizes = if $compressed { index_sizes } else { &full_width_sizes };
                 let mut vec = Vec::new();
@@ -988,19 +989,13 @@ basic_table!(FieldMarshaledSizeTable: Il2CppFieldMarshaledSize, FieldMarshaledSi
 basic_table!(ParameterTable: Il2CppParameterDefinition, ParameterIndex, parameter_index);
 basic_table!(FieldTable: Il2CppFieldDefinition, FieldIndex);
 basic_table!(GenericParameterTable: Il2CppGenericParameter, GenericParameterIndex);
-basic_table!(
-    GenericParameterConstraintTable: TypeIndex, GenericParameterConstraintIndex: u16, default,
-    compressed_elements = false
-);
+basic_table!(GenericParameterConstraintTable: TypeIndex, GenericParameterConstraintIndex: u16);
 basic_table!(GenericContainerTable: Il2CppGenericContainer, GenericContainerIndex, generic_container_index);
 basic_table!(
     NestedTypeTable: TypeDefinitionIndex, NestedTypeIndex: u32, default,
     compressed_elements = false
 );
-basic_table!(
-    InterfaceTable: TypeIndex, InterfaceIndex: u32, default,
-    compressed_elements = false
-);
+basic_table!(InterfaceTable: TypeIndex, InterfaceIndex: u32);
 basic_table!(VTableMethodTable: EncodedMethodIndex, VTableMethodIndex);
 basic_table!(InterfaceOffsetTable: Il2CppInterfaceOffsetPair, InterfaceOffsetIndex);
 basic_table!(TypeDefinitionTable: Il2CppTypeDefinition, TypeDefinitionIndex, type_definition_index);
@@ -1012,10 +1007,7 @@ basic_table!(ReferencedAssemblyTable: u32, ReferencedAssemblyIndex);
 basic_table!(AttributeDataRangeTable: Il2CppCustomAttributeDataRange, AttributeDataRangeIndex);
 // TODO: Read custom attribute data
 basic_table!(AttributeDataTable: u8, AttributeDataIndex);
-basic_table!(
-    UnresolvedIndirectCallParameterTypeTable: TypeIndex, UnresolvedIndirectCallParameterTypeIndex: u32, default,
-    compressed_elements = false
-);
+basic_table!(UnresolvedIndirectCallParameterTypeTable: TypeIndex, UnresolvedIndirectCallParameterTypeIndex: u32);
 basic_table!(UnresolvedIndirectCallParameterRangeTable: Il2CppMetadataRange, UnresolvedIndirectCallParameterRangeIndex);
 basic_table!(WindowsRuntimeTypeNameTable: Il2CppWindowsRuntimeTypeNamePair, WindowsRuntimeTypeNameIndex);
 string_data_table!(WindowsRuntimeStringData, WindowsRuntimeStringDataIndex);
@@ -1108,7 +1100,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn standalone_index_tables_keep_full_width_indices() {
+    fn type_definition_index_tables_keep_full_width_indices() {
         let expected = [1u32, 168, 169, 0x0102_0304, u32::MAX];
         let bytes: Vec<u8> = expected
             .iter()
@@ -1117,7 +1109,6 @@ mod tests {
 
         for count in [100, 24_522, 65_536] {
             let sizes = SerializedIndexSizes {
-                type_index: IndexSize::for_length(count),
                 type_definition_index: IndexSize::for_length(count),
                 ..Default::default()
             };
@@ -1135,6 +1126,34 @@ mod tests {
 
             check_table!(NestedTypeTable);
             check_table!(ExportedTypeDefinitionTable);
+        }
+    }
+
+    #[test]
+    fn type_index_tables_use_compact_indices() {
+        let cases = [
+            (IndexSize::U8, vec![42, 7]),
+            (IndexSize::U16, vec![42, 0, 7, 0]),
+            (IndexSize::U32, vec![42, 0, 0, 0, 7, 0, 0, 0]),
+        ];
+
+        for (width, bytes) in cases {
+            let sizes = SerializedIndexSizes {
+                type_index: width,
+                ..Default::default()
+            };
+            macro_rules! check_table {
+                ($table:ty) => {{
+                    let mut cursor = Cursor::new(bytes.as_slice());
+                    let table = <$table>::read(&mut cursor, bytes.len(), 2, &sizes)
+                        .expect("read type indices");
+                    let actual: Vec<u32> =
+                        table.as_vec().iter().map(|index| index.index()).collect();
+                    assert_eq!(actual, [42, 7], "{}", stringify!($table));
+                    assert_eq!(cursor.position() as usize, bytes.len());
+                }};
+            }
+
             check_table!(GenericParameterConstraintTable);
             check_table!(InterfaceTable);
             check_table!(UnresolvedIndirectCallParameterTypeTable);

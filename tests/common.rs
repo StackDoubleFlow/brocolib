@@ -65,6 +65,25 @@ pub fn run_checks(global_p: &str, lib_p: &str) -> Result<(), anyhow::Error> {
         }
     }
 
+    let global = &md.global_metadata;
+    let type_count = md.runtime_metadata.metadata_registration.types.len();
+    for (table, indices) in [
+        ("interfaces", global.interfaces.as_vec()),
+        (
+            "generic_parameter_constraints",
+            global.generic_parameter_constraints.as_vec(),
+        ),
+        (
+            "unresolved_indirect_call_parameter_types",
+            global.unresolved_indirect_call_parameter_types.as_vec(),
+        ),
+    ] {
+        ensure!(
+            indices.iter().all(|ty| (ty.index() as usize) < type_count),
+            "{table} has a type index that is out of bounds"
+        );
+    }
+
     let mut found_gameobject = false;
     let mut found_color = false;
     for td in md.global_metadata.type_definitions.as_vec().iter() {
